@@ -1,4 +1,7 @@
 from copy import deepcopy
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+from time import sleep
 
 import pytest
 from fastapi.testclient import TestClient
@@ -112,6 +115,41 @@ def test_signup_for_full_activity_returns_bad_request(client):
     # Assert
     assert response.status_code == 400
     assert response.json() == {"detail": "Activity is full"}
+
+
+def test_concurrent_signups_do_not_exceed_capacity(client):
+    # Arrange
+    activity = activities["Chess Club"]
+
+    class SlowLengthList(list):
+        def __len__(self):
+            sleep(0.05)
+            return super().__len__()
+
+    activity["participants"] = SlowLengthList(
+        f"student{i}@mergington.edu"
+        for i in range(activity["max_participants"] - 1)
+    )
+    emails = [
+        f"concurrent{i}@mergington.edu"
+        for i in range(10)
+    ]
+    request_barrier = Barrier(len(emails))
+
+    def signup(email):
+        request_barrier.wait()
+        return client.post(
+            "/activities/Chess%20Club/signup",
+            params={"email": email},
+        )
+
+    # Act
+    with ThreadPoolExecutor(max_workers=10) as executor:
+        responses = list(executor.map(signup, emails))
+
+    # Assert
+    assert sum(response.status_code == 200 for response in responses) == 1
+    assert len(activity["participants"]) == activity["max_participants"]
 
 
 def test_unregister_from_activity_succeeds(client):
